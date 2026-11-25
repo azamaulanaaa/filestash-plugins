@@ -327,8 +327,57 @@ See the [smolvm documentation](docs/smolvm.md) for the full list.
 - `cmd/greeter/` holds the starter binary.
 - `LICENSE` contains the license text.
 
+## OIDC plugin
+
+The OIDC plugin adds OpenID Connect login to Filestash. It authenticates a
+user through an OpenID Connect provider. It returns identity attributes to the
+Filestash core. The core creates the session and the storage connection. The
+plugin does not grant file access.
+
+The plugin implements `IAuthentication` from
+`server/pkg/core/authentication.go`. It registers through the
+`AuthenticationMiddleware` hook with the name `oidc`.
+
+Read these facts before you use the plugin:
+
+- You compile the plugin into the server binary. A change needs a new build
+  and a restart.
+- The login uses the authorization code flow with PKCE.
+- The plugin checks RS256 ID tokens with the Go standard library. It adds no
+  new dependency to `go.mod`.
+- The tests in `oidc/` run offline. Run `go test ./...` before you deploy.
+
+Build and wire the plugin in these steps:
+
+1. Copy the `oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
+2. Add a blank import for the plugin in `server/plugin/index.go`.
+3. Implement `Setup()` with the form keys from the wiring document.
+4. Build the server with the `fts5` build tag.
+5. Open `/about` and check that `oidc` appears in the plugin list.
+
+Read [Wire the OIDC package into Filestash](docs/oidc-plugin-wiring.md)
+for the full steps.
+
+These documents describe the plugin:
+
+- The [design](docs/oidc-plugin-design.md) covers the interface, the flows,
+  and the limits.
+- The [decisions](docs/oidc-plugin-decisions.md) give one answer and one
+  reason for each open question.
+- The [wiring document](docs/oidc-plugin-wiring.md) covers the adapter, the
+  build, and the config keys.
+- The [plugin overview](docs/filestash-plugins.md) covers the plugin system.
+- The [development guide](docs/filestash-plugin-development.md) covers the
+  build paths.
+- The [limitations](docs/filestash-plugin-limitations.md) covers the bounds.
+- The [runtime plugin document](docs/filestash-plugin-runtime.md) covers the
+  WASM alternative.
+
+A human must check the open questions before deployment.
+
 ## Documentation
 
+- The [OIDC plugin](#oidc-plugin) covers the login plugin and its build steps.
 - The [check pipeline](docs/ci.md) describes how the checks run and how
   to add a check.
 - The [release workflow](docs/release.md) describes the commit format
