@@ -5,6 +5,91 @@
 The sections below show how to install the hooks, run the checks,
 commit, and release a version.
 
+For the link-only Filestash share plugin, see [Share plugin guide](#share-plugin-guide).
+
+## Share plugin guide
+
+This guide describes the link-only share plugin for Filestash.
+The plugin replaces the core share routes at the same paths.
+Filestash builds its routes after the plugin registers its routes.
+gorilla/mux uses the first route that matches a request.
+The plugin handlers therefore run first.
+
+### Install
+
+1. Copy the `plugins/share/` files into your Filestash checkout at
+    `server/plugin/plg_share_proper/`.
+2. Add `_ "github.com/mickael-kerjean/filestash/server/plugin/plg_share_proper"`
+    as a blank import to `server/plugin/index.go`.
+3. Copy the modal ZIP file `plugins/share-modal/share-modal.zip` into the
+    plugin directory.
+4. Restart Filestash.
+
+The plugin directory is `$FILESTASH_PATH/state/plugins/`.
+Without `FILESTASH_PATH`, the directory is `data/state/plugins/`.
+Do not unpack the ZIP file.
+Open `/about` to see the active plugins.
+
+### Build
+
+Build the compiled plugin from your Filestash checkout with this command:
+
+```sh
+go build --tags "fts5" -o dist/filestash cmd/main.go
+```
+
+Keep the `fts5` build tag. The build writes the server to `dist/filestash`.
+
+Run this script to pack the modal patch ZIP:
+
+```sh
+plugins/share-modal/build.sh
+```
+
+The script downloads the source tree at the baseline SHA.
+It checks the patch with `git apply --check`.
+It packs `manifest.json` and `index.diff` into `share-modal.zip`.
+
+### Use
+
+An owner creates a link for a file or a directory.
+The owner may set an expiry date and choose a mode.
+The mode is `view` or `edit`.
+An empty expiry gives the link no end date.
+An expired link returns HTTP 410.
+
+Anyone with the `/s/{share}` URL can open the link.
+Treat the URL as the secret.
+
+The plugin generates each new link id with a cryptographic random generator.
+It uses 128 bits of entropy and 22 base64url characters.
+The plugin rejects a short slug or a custom slug.
+An update keeps the stored id.
+
+In `view` mode, the link gives read access only.
+In `edit` mode on one file, the link changes file content only.
+The link uses POST `/api/files/cat` for the content change.
+Delete, rename, and WebDAV writes stay blocked.
+In `edit` mode on a directory, the link allows adding, deleting, and changing files.
+
+### Limits
+
+Old links keep their short ids.
+The plugin does not rewrite those ids.
+A link without the mode marker gets view mode.
+The plugin ignores stored password and users values on old links.
+The expiry value still applies.
+
+A request to `/api/share/{share}/proof` gets HTTP 404.
+The plugin has no password step, no email proof, and no code proof.
+It does not need SMTP.
+
+Runtime plugins load at startup.
+Add or remove the modal ZIP, then restart Filestash.
+
+Test the plugin against the exact Filestash commit you deploy.
+The `/about` page shows the commit hash of a running build.
+
 ## Go starter
 
 This repository includes a minimal Go project starter. The program
