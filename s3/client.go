@@ -33,26 +33,39 @@ import (
 )
 
 const (
-	backendType        = "s3_stream"
-	metadataTTL        = 5 * time.Second
-	defaultListTimeout = 30 * time.Second
-	deleteBatchSize    = 1000
+	backendType     = "s3"
+	metadataTTL     = 5 * time.Second
+	regionTTL       = 5 * time.Minute
+	deleteBatchSize = 1000
 )
 
-// S3Stream is the Filestash backend for the s3_stream type.
+// S3Stream is the drop-in Filestash backend for the s3 type.
 type S3Stream struct {
 	state *backendState
 }
 
 type backendState struct {
-	client      *s3.S3
-	uploader    *s3manager.Uploader
-	ctx         context.Context
-	region      string
-	listTimeout time.Duration
-	sse         *sseConfig
-	metaMu      sync.Mutex
-	meta        map[string]metaEntry
+	session      *session.Session
+	config       *aws.Config
+	baseClient   *s3.S3
+	clientMu     sync.Mutex
+	clients      map[string]*s3.S3
+	ctx          context.Context
+	region       string
+	regionLookup bool
+	regionMu     sync.Mutex
+	regions      map[string]regionEntry
+	listTimeout  time.Duration
+	numberThread int
+	metadata     map[string]string
+	sse          *sseConfig
+	metaMu       sync.Mutex
+	meta         map[string]metaEntry
+}
+
+type regionEntry struct {
+	region  string
+	expires time.Time
 }
 
 type metaEntry struct {
@@ -67,6 +80,7 @@ type sseConfig struct {
 
 type s3ObjectSource struct {
 	state  *backendState
+	client *s3.S3
 	bucket string
 	key    string
 }
@@ -89,16 +103,17 @@ func newBackendState(params map[string]string, app *common.App) (*backendState, 
 	roleARN := strings.TrimSpace(params["role_arn"])
 	externalID := strings.TrimSpace(params["external_id"])
 	roleSessionName := strings.TrimSpace(params["role_session_name"])
-	region := strings.TrimSpace(params["region"])
+	configuredRegion := strings.TrimSpace(params["region"])
 	endpoint := strings.TrimSpace(params["endpoint"])
-	pathStyle := parseBool(params["path_style"])
+	pathStyle := pathStyleEnabled(params)
 
+	region := configuredRegion
+	regionLookup := false
 	if region == "" {
-		region = "us-east-1"
-		endpointBase := strings.TrimSuffix(endpoint, "/")
-		if strings.HasSuffix(strings.ToLower(endpointBase), ".cloudflarestorage.com") {
-			region = "auto"
-		}
+		region = defaultRegionForEndpoint(endpoint)
+		regionLookup = region != autoRegion
+	} else {
+		region = normalizeRegion(region)
 	}
 
 	if (accessKey == "") != (secretKey == "") {
@@ -114,10 +129,9 @@ func newBackendState(params map[string]string, app *common.App) (*backendState, 
 		roleSessionName = "filestash-s3-stream"
 	}
 
-	listTimeout, err := parseListTimeout(params["list_timeout"])
-	if err != nil {
-		return nil, err
-	}
+	listTimeout := parseTimeout(params["timeout"], params["list_timeout"])
+	numberThread := parseNumberThread(params["number_thread"])
+	metadataValues := parseMetadata(params["metadata"])
 	sse, err := parseSSEConfig(params["encryption_key"])
 	if err != nil {
 		return nil, err
@@ -150,6 +164,7 @@ func newBackendState(params map[string]string, app *common.App) (*backendState, 
 	}
 
 	s3Session := baseSession
+	finalConfig := &options.Config
 	if roleARN != "" {
 		roleCredentials := stscreds.NewCredentials(
 			baseSession,
@@ -168,39 +183,25 @@ func newBackendState(params map[string]string, app *common.App) (*backendState, 
 		if err != nil {
 			return nil, common.ErrNotValid
 		}
+		finalConfig = &roleOptions.Config
 	}
 
-	client := s3.New(s3Session)
+	baseClient := s3.New(s3Session, finalConfig)
 	return &backendState{
-		client:      client,
-		uploader:    s3manager.NewUploaderWithClient(client),
-		ctx:         ctx,
-		region:      region,
-		listTimeout: listTimeout,
-		sse:         sse,
-		meta:        make(map[string]metaEntry),
+		session:      s3Session,
+		config:       finalConfig,
+		baseClient:   baseClient,
+		clients:      make(map[string]*s3.S3),
+		ctx:          ctx,
+		region:       region,
+		regionLookup: regionLookup,
+		regions:      make(map[string]regionEntry),
+		listTimeout:  listTimeout,
+		numberThread: numberThread,
+		metadata:     metadataValues,
+		sse:          sse,
+		meta:         make(map[string]metaEntry),
 	}, nil
-}
-
-func parseBool(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "on", "true", "yes":
-		return true
-	default:
-		return false
-	}
-}
-
-func parseListTimeout(value string) (time.Duration, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return defaultListTimeout, nil
-	}
-	seconds, err := strconv.Atoi(value)
-	if err != nil || seconds <= 0 {
-		return 0, common.ErrNotValid
-	}
-	return time.Duration(seconds) * time.Second, nil
 }
 
 func parseSSEConfig(value string) (*sseConfig, error) {
@@ -225,10 +226,77 @@ func parseSSEConfig(value string) (*sseConfig, error) {
 }
 
 func (s *backendState) listContext() (context.Context, context.CancelFunc) {
-	if s.listTimeout <= 0 {
-		return context.WithCancel(s.ctx)
+	return context.WithCancel(s.ctx)
+}
+
+func (s *backendState) clientForBucket(ctx context.Context, bucket string) *s3.S3 {
+	region := s.regionForBucket(ctx, bucket)
+	return s.clientForRegion(region)
+}
+
+func (s *backendState) clientForRegion(region string) *s3.S3 {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+
+	if client, ok := s.clients[region]; ok {
+		return client
 	}
-	return context.WithTimeout(s.ctx, s.listTimeout)
+	client := s3.New(s.session, s.config.Copy().WithRegion(region))
+	s.clients[region] = client
+	return client
+}
+
+func (s *backendState) regionForBucket(ctx context.Context, bucket string) string {
+	if !s.regionLookup || bucket == "" {
+		return s.region
+	}
+
+	s.regionMu.Lock()
+	entry, ok := s.regions[bucket]
+	s.regionMu.Unlock()
+	if ok && time.Now().Before(entry.expires) {
+		return entry.region
+	}
+
+	region, found := s.lookupRegion(ctx, bucket)
+	if !found {
+		return s.fallbackRegion()
+	}
+	s.regionMu.Lock()
+	s.regions[bucket] = regionEntry{
+		region:  region,
+		expires: time.Now().Add(regionTTL),
+	}
+	s.regionMu.Unlock()
+	return region
+}
+
+func (s *backendState) lookupRegion(ctx context.Context, bucket string) (string, bool) {
+	out, err := s.baseClient.GetBucketLocationWithContext(ctx, &s3.GetBucketLocationInput{
+		Bucket: aws.String(bucket),
+	})
+	if err != nil {
+		return "", false
+	}
+	return normalizeRegion(aws.StringValue(out.LocationConstraint)), true
+}
+
+func (s *backendState) fallbackRegion() string {
+	if s.region == "" {
+		return defaultAWSRegion
+	}
+	return s.region
+}
+
+func (s *backendState) metadataInput() map[string]*string {
+	if len(s.metadata) == 0 {
+		return nil
+	}
+	out := make(map[string]*string, len(s.metadata))
+	for key, value := range s.metadata {
+		out[key] = aws.String(value)
+	}
+	return out
 }
 
 func (s *backendState) cachedFile(path string) (common.File, bool) {
@@ -301,22 +369,16 @@ func (s *backendState) headFile(path string) (common.File, error) {
 		return common.File{}, common.ErrNotFound
 	}
 	if key == "" {
-		_, err := s.client.HeadBucketWithContext(s.ctx, &s3.HeadBucketInput{
-			Bucket: aws.String(bucket),
-		})
+		file, err := s.bucketFile(s.ctx, bucket)
 		if err != nil {
-			return common.File{}, mapError(err)
-		}
-		file := common.File{
-			FName: bucket,
-			FType: "directory",
-			FPath: objectPath(bucket, ""),
+			return common.File{}, err
 		}
 		s.storeFile(path, file)
 		return file, nil
 	}
 
-	out, err := s.client.HeadObjectWithContext(s.ctx, s.headInput(bucket, key))
+	client := s.clientForBucket(s.ctx, bucket)
+	out, err := client.HeadObjectWithContext(s.ctx, s.headInput(bucket, key))
 	if err == nil {
 		isDir := strings.HasSuffix(key, "/") ||
 			aws.StringValue(out.ContentType) == "application/x-directory"
@@ -345,7 +407,7 @@ func (s *backendState) headFile(path string) (common.File, error) {
 
 	marker := strings.TrimSuffix(key, "/") + "/"
 	listCtx, cancel := s.listContext()
-	found, listErr := s.hasObjectWithPrefix(listCtx, bucket, marker)
+	found, listErr := s.hasObjectWithPrefix(listCtx, client, bucket, marker)
 	cancel()
 	if listErr != nil {
 		return common.File{}, listErr
@@ -362,8 +424,27 @@ func (s *backendState) headFile(path string) (common.File, error) {
 	return file, nil
 }
 
-func (s *backendState) hasObjectWithPrefix(ctx context.Context, bucket string, prefix string) (bool, error) {
-	out, err := s.client.ListObjectsV2WithContext(ctx, &s3.ListObjectsV2Input{
+func (s *backendState) bucketFile(ctx context.Context, bucket string) (common.File, error) {
+	out, err := s.baseClient.ListBucketsWithContext(ctx, &s3.ListBucketsInput{})
+	if err != nil {
+		return common.File{}, mapError(err)
+	}
+	for _, item := range out.Buckets {
+		if aws.StringValue(item.Name) != bucket {
+			continue
+		}
+		return common.File{
+			FName: bucket,
+			FType: "directory",
+			FTime: aws.TimeValue(item.CreationDate).Unix(),
+			FPath: objectPath(bucket, ""),
+		}, nil
+	}
+	return common.File{}, common.ErrNotFound
+}
+
+func (s *backendState) hasObjectWithPrefix(ctx context.Context, client *s3.S3, bucket string, prefix string) (bool, error) {
+	out, err := client.ListObjectsV2WithContext(ctx, &s3.ListObjectsV2Input{
 		Bucket:  aws.String(bucket),
 		Prefix:  aws.String(prefix),
 		MaxKeys: aws.Int64(1),
@@ -374,8 +455,8 @@ func (s *backendState) hasObjectWithPrefix(ctx context.Context, bucket string, p
 	return len(out.Contents) > 0, nil
 }
 
-func (s *backendState) objectExists(ctx context.Context, bucket string, key string) (bool, error) {
-	_, err := s.client.HeadObjectWithContext(ctx, s.headInput(bucket, key))
+func (s *backendState) objectExists(ctx context.Context, client *s3.S3, bucket string, key string) (bool, error) {
+	_, err := client.HeadObjectWithContext(ctx, s.headInput(bucket, key))
 	if err == nil {
 		return true, nil
 	}
@@ -417,9 +498,10 @@ func (s *backendState) getInput(bucket string, key string, offset int64) *s3.Get
 
 func (s *backendState) putInput(bucket string, key string, body io.ReadSeeker, contentType string) *s3.PutObjectInput {
 	input := &s3.PutObjectInput{
-		Bucket: aws.String(bucket),
-		Key:    aws.String(key),
-		Body:   body,
+		Bucket:   aws.String(bucket),
+		Key:      aws.String(key),
+		Body:     body,
+		Metadata: s.metadataInput(),
 	}
 	if contentType != "" {
 		input.ContentType = aws.String(contentType)
@@ -433,7 +515,7 @@ func (s *backendState) putInput(bucket string, key string, body io.ReadSeeker, c
 }
 
 func (o *s3ObjectSource) Size(ctx context.Context) (int64, error) {
-	out, err := o.state.client.HeadObjectWithContext(ctx, o.state.headInput(o.bucket, o.key))
+	out, err := o.client.HeadObjectWithContext(ctx, o.state.headInput(o.bucket, o.key))
 	if err != nil {
 		return -1, mapError(err)
 	}
@@ -444,7 +526,7 @@ func (o *s3ObjectSource) Size(ctx context.Context) (int64, error) {
 }
 
 func (o *s3ObjectSource) Open(ctx context.Context, offset int64) (io.ReadCloser, int64, error) {
-	out, err := o.state.client.GetObjectWithContext(ctx, o.state.getInput(o.bucket, o.key, offset))
+	out, err := o.client.GetObjectWithContext(ctx, o.state.getInput(o.bucket, o.key, offset))
 	if err != nil {
 		return nil, -1, mapError(err)
 	}
@@ -532,10 +614,12 @@ func (b S3Stream) Ls(path string) ([]os.FileInfo, error) {
 
 	ctx, cancel := b.state.listContext()
 	defer cancel()
+	client := b.state.clientForBucket(ctx, bucket)
 
 	files := make([]os.FileInfo, 0)
 	seen := make(map[string]bool)
-	err := b.state.client.ListObjectsV2PagesWithContext(ctx, &s3.ListObjectsV2Input{
+	start := time.Now()
+	err := client.ListObjectsV2PagesWithContext(ctx, &s3.ListObjectsV2Input{
 		Bucket:    aws.String(bucket),
 		Prefix:    aws.String(prefix),
 		Delimiter: aws.String("/"),
@@ -585,6 +669,9 @@ func (b S3Stream) Ls(path string) ([]os.FileInfo, error) {
 				FPath: fullPath,
 			})
 		}
+		if listDeadlinePassed(start, time.Now(), b.state.listTimeout) {
+			return false
+		}
 		return true
 	})
 	if err != nil {
@@ -601,7 +688,7 @@ func (s *backendState) listBuckets() ([]os.FileInfo, error) {
 	ctx, cancel := s.listContext()
 	defer cancel()
 
-	out, err := s.client.ListBucketsWithContext(ctx, &s3.ListBucketsInput{})
+	out, err := s.baseClient.ListBucketsWithContext(ctx, &s3.ListBucketsInput{})
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -653,6 +740,7 @@ func (b S3Stream) Cat(path string) (io.ReadCloser, error) {
 	}
 	source := &s3ObjectSource{
 		state:  b.state,
+		client: b.state.clientForBucket(b.state.ctx, bucket),
 		bucket: bucket,
 		key:    key,
 	}
@@ -669,13 +757,15 @@ func (b S3Stream) Mkdir(path string) error {
 	}
 
 	if key == "" {
+		region := b.state.regionForBucket(b.state.ctx, bucket)
+		client := b.state.clientForRegion(region)
 		input := &s3.CreateBucketInput{Bucket: aws.String(bucket)}
-		if b.state.region != "" && b.state.region != "us-east-1" && b.state.region != "auto" {
+		if region != "" && region != "us-east-1" && region != "auto" {
 			input.CreateBucketConfiguration = &s3.CreateBucketConfiguration{
-				LocationConstraint: aws.String(b.state.region),
+				LocationConstraint: aws.String(region),
 			}
 		}
-		_, err := b.state.client.CreateBucketWithContext(b.state.ctx, input)
+		_, err := client.CreateBucketWithContext(b.state.ctx, input)
 		if err != nil {
 			if isBucketAlreadyOwned(err) {
 				b.state.clearMeta()
@@ -688,7 +778,8 @@ func (b S3Stream) Mkdir(path string) error {
 	}
 
 	marker := strings.TrimSuffix(key, "/") + "/"
-	_, err := b.state.client.PutObjectWithContext(
+	client := b.state.clientForBucket(b.state.ctx, bucket)
+	_, err := client.PutObjectWithContext(
 		b.state.ctx,
 		b.state.putInput(bucket, marker, bytes.NewReader(nil), "application/x-directory"),
 	)
@@ -710,7 +801,8 @@ func (b S3Stream) Rm(path string) error {
 
 	if key == "" {
 		ctx, cancel := b.state.listContext()
-		out, err := b.state.client.ListObjectsV2WithContext(ctx, &s3.ListObjectsV2Input{
+		client := b.state.clientForBucket(ctx, bucket)
+		out, err := client.ListObjectsV2WithContext(ctx, &s3.ListObjectsV2Input{
 			Bucket:  aws.String(bucket),
 			MaxKeys: aws.Int64(1),
 		})
@@ -721,7 +813,7 @@ func (b S3Stream) Rm(path string) error {
 		if len(out.Contents) > 0 {
 			return common.ErrNotValid
 		}
-		if _, err := b.state.client.DeleteBucketWithContext(b.state.ctx, &s3.DeleteBucketInput{
+		if _, err := client.DeleteBucketWithContext(b.state.ctx, &s3.DeleteBucketInput{
 			Bucket: aws.String(bucket),
 		}); err != nil {
 			return mapError(err)
@@ -730,13 +822,14 @@ func (b S3Stream) Rm(path string) error {
 		return nil
 	}
 
+	client := b.state.clientForBucket(b.state.ctx, bucket)
 	file, headErr := b.state.headFile(path)
 	if headErr != nil && headErr != common.ErrNotFound {
 		return headErr
 	}
 	fileExists := headErr == nil
 	if fileExists && file.IsDir() == false {
-		if _, err := b.state.client.DeleteObjectWithContext(b.state.ctx, &s3.DeleteObjectInput{
+		if _, err := client.DeleteObjectWithContext(b.state.ctx, &s3.DeleteObjectInput{
 			Bucket: aws.String(bucket),
 			Key:    aws.String(key),
 		}); err != nil {
@@ -755,13 +848,13 @@ func (b S3Stream) Rm(path string) error {
 		prefix += "/"
 	}
 	ctx, cancel := b.state.listContext()
-	count, err := b.state.deletePrefix(ctx, bucket, prefix)
+	count, err := b.state.deletePrefix(ctx, client, bucket, prefix)
 	cancel()
 	if err != nil {
 		return err
 	}
 	if file.IsDir() && !strings.HasSuffix(key, "/") {
-		if _, err := b.state.client.DeleteObjectWithContext(b.state.ctx, &s3.DeleteObjectInput{
+		if _, err := client.DeleteObjectWithContext(b.state.ctx, &s3.DeleteObjectInput{
 			Bucket: aws.String(bucket),
 			Key:    aws.String(key),
 		}); err != nil {
@@ -789,6 +882,7 @@ func (b S3Stream) Mv(from string, to string) error {
 		return common.ErrNotImplemented
 	}
 
+	fromClient := b.state.clientForBucket(b.state.ctx, fromBucket)
 	file, err := b.state.headFile(from)
 	if err != nil {
 		return err
@@ -814,7 +908,7 @@ func (b S3Stream) Mv(from string, to string) error {
 		if err := b.state.copyObject(b.state.ctx, fromBucket, fromKey, toBucket, targetKey); err != nil {
 			return err
 		}
-		if _, err := b.state.client.DeleteObjectWithContext(b.state.ctx, &s3.DeleteObjectInput{
+		if _, err := fromClient.DeleteObjectWithContext(b.state.ctx, &s3.DeleteObjectInput{
 			Bucket: aws.String(fromBucket),
 			Key:    aws.String(fromKey),
 		}); err != nil {
@@ -835,13 +929,13 @@ func (b S3Stream) Mv(from string, to string) error {
 	}
 
 	ctx, cancel := b.state.listContext()
-	keys, err := b.state.listKeys(ctx, fromBucket, fromPrefix)
+	keys, err := b.state.listKeys(ctx, fromClient, fromBucket, fromPrefix)
 	cancel()
 	if err != nil {
 		return err
 	}
 	if !strings.HasSuffix(fromKey, "/") {
-		exists, existsErr := b.state.objectExists(b.state.ctx, fromBucket, fromKey)
+		exists, existsErr := b.state.objectExists(b.state.ctx, fromClient, fromBucket, fromKey)
 		if existsErr != nil {
 			return existsErr
 		}
@@ -853,6 +947,37 @@ func (b S3Stream) Mv(from string, to string) error {
 		return common.ErrNotFound
 	}
 
+	type moveJob struct {
+		source string
+		target string
+	}
+	jobs := make(chan moveJob)
+	errCh := make(chan error, 1)
+	copyCtx, copyCancel := context.WithCancel(b.state.ctx)
+	var wg sync.WaitGroup
+	workers := b.state.numberThread
+	if workers < 1 {
+		workers = 1
+	}
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				if copyCtx.Err() != nil {
+					continue
+				}
+				if err := b.state.copyObject(copyCtx, fromBucket, job.source, toBucket, job.target); err != nil {
+					copyCancel()
+					select {
+					case errCh <- err:
+					default:
+					}
+				}
+			}
+		}()
+	}
+
 	for _, sourceKey := range keys {
 		relative := strings.TrimPrefix(sourceKey, fromPrefix)
 		if sourceKey == fromKey {
@@ -862,11 +987,18 @@ func (b S3Stream) Mv(from string, to string) error {
 		if targetKey == "" {
 			continue
 		}
-		if err := b.state.copyObject(b.state.ctx, fromBucket, sourceKey, toBucket, targetKey); err != nil {
-			return err
-		}
+		jobs <- moveJob{source: sourceKey, target: targetKey}
 	}
-	if err := b.state.deleteKeys(b.state.ctx, fromBucket, keys); err != nil {
+	close(jobs)
+	wg.Wait()
+	copyCancel()
+
+	select {
+	case copyErr := <-errCh:
+		return copyErr
+	default:
+	}
+	if err := b.state.deleteKeys(b.state.ctx, fromClient, fromBucket, keys); err != nil {
 		return err
 	}
 	b.state.clearMeta()
@@ -886,13 +1018,16 @@ func (b S3Stream) Save(path string, file io.Reader) error {
 		Key:         aws.String(key),
 		Body:        file,
 		ContentType: aws.String(common.GetMimeType(key)),
+		Metadata:    b.state.metadataInput(),
 	}
 	if b.state.sse != nil {
 		input.SSECustomerAlgorithm = aws.String("AES256")
 		input.SSECustomerKey = aws.String(b.state.sse.key)
 		input.SSECustomerKeyMD5 = aws.String(b.state.sse.keyMD5)
 	}
-	if _, err := b.state.uploader.UploadWithContext(b.state.ctx, input); err != nil {
+	client := b.state.clientForBucket(b.state.ctx, bucket)
+	uploader := s3manager.NewUploaderWithClient(client)
+	if _, err := uploader.UploadWithContext(b.state.ctx, input); err != nil {
 		return mapError(err)
 	}
 	b.state.clearMeta()
@@ -907,7 +1042,8 @@ func (b S3Stream) Touch(path string) error {
 	if bucket == "" || key == "" {
 		return common.ErrNotValid
 	}
-	_, err := b.state.client.PutObjectWithContext(
+	client := b.state.clientForBucket(b.state.ctx, bucket)
+	_, err := client.PutObjectWithContext(
 		b.state.ctx,
 		b.state.putInput(bucket, key, bytes.NewReader(nil), common.GetMimeType(key)),
 	)
@@ -955,9 +1091,9 @@ func (b S3Stream) Meta(path string) common.Metadata {
 	return metadata
 }
 
-func (s *backendState) listKeys(ctx context.Context, bucket string, prefix string) ([]string, error) {
+func (s *backendState) listKeys(ctx context.Context, client *s3.S3, bucket string, prefix string) ([]string, error) {
 	keys := make([]string, 0)
-	err := s.forEachKey(ctx, bucket, prefix, func(key string) error {
+	err := s.forEachKey(ctx, client, bucket, prefix, func(key string) error {
 		keys = append(keys, key)
 		return nil
 	})
@@ -967,9 +1103,9 @@ func (s *backendState) listKeys(ctx context.Context, bucket string, prefix strin
 	return keys, nil
 }
 
-func (s *backendState) forEachKey(ctx context.Context, bucket string, prefix string, fn func(string) error) error {
+func (s *backendState) forEachKey(ctx context.Context, client *s3.S3, bucket string, prefix string, fn func(string) error) error {
 	var callbackErr error
-	err := s.client.ListObjectsV2PagesWithContext(ctx, &s3.ListObjectsV2Input{
+	err := client.ListObjectsV2PagesWithContext(ctx, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket),
 		Prefix: aws.String(prefix),
 	}, func(page *s3.ListObjectsV2Output, last bool) bool {
@@ -994,14 +1130,14 @@ func (s *backendState) forEachKey(ctx context.Context, bucket string, prefix str
 	return nil
 }
 
-func (s *backendState) deletePrefix(ctx context.Context, bucket string, prefix string) (int, error) {
+func (s *backendState) deletePrefix(ctx context.Context, client *s3.S3, bucket string, prefix string) (int, error) {
 	count := 0
 	batch := make([]string, 0, deleteBatchSize)
-	err := s.forEachKey(ctx, bucket, prefix, func(key string) error {
+	err := s.forEachKey(ctx, client, bucket, prefix, func(key string) error {
 		batch = append(batch, key)
 		count++
 		if len(batch) >= deleteBatchSize {
-			if err := s.deleteKeys(s.ctx, bucket, batch); err != nil {
+			if err := s.deleteKeys(s.ctx, client, bucket, batch); err != nil {
 				return err
 			}
 			batch = batch[:0]
@@ -1012,14 +1148,14 @@ func (s *backendState) deletePrefix(ctx context.Context, bucket string, prefix s
 		return count, err
 	}
 	if len(batch) > 0 {
-		if err := s.deleteKeys(s.ctx, bucket, batch); err != nil {
+		if err := s.deleteKeys(s.ctx, client, bucket, batch); err != nil {
 			return count, err
 		}
 	}
 	return count, nil
 }
 
-func (s *backendState) deleteKeys(ctx context.Context, bucket string, keys []string) error {
+func (s *backendState) deleteKeys(ctx context.Context, client *s3.S3, bucket string, keys []string) error {
 	for start := 0; start < len(keys); start += deleteBatchSize {
 		end := start + deleteBatchSize
 		if end > len(keys) {
@@ -1029,7 +1165,7 @@ func (s *backendState) deleteKeys(ctx context.Context, bucket string, keys []str
 		for _, key := range keys[start:end] {
 			objects = append(objects, &s3.ObjectIdentifier{Key: aws.String(key)})
 		}
-		out, err := s.client.DeleteObjectsWithContext(ctx, &s3.DeleteObjectsInput{
+		out, err := client.DeleteObjectsWithContext(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(bucket),
 			Delete: &s3.Delete{
 				Objects: objects,
@@ -1060,7 +1196,8 @@ func (s *backendState) copyObject(ctx context.Context, fromBucket string, fromKe
 		input.SSECustomerKey = aws.String(s.sse.key)
 		input.SSECustomerKeyMD5 = aws.String(s.sse.keyMD5)
 	}
-	if _, err := s.client.CopyObjectWithContext(ctx, input); err != nil {
+	client := s.clientForBucket(ctx, toBucket)
+	if _, err := client.CopyObjectWithContext(ctx, input); err != nil {
 		return mapError(err)
 	}
 	return nil

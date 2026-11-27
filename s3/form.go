@@ -6,7 +6,7 @@ package s3stream
 
 import "github.com/mickael-kerjean/filestash/server/common"
 
-// LoginForm returns the admin form for the s3_stream backend.
+// LoginForm returns the drop-in admin form for the s3 backend.
 func (b S3Stream) LoginForm() common.Form {
 	return common.Form{
 		Elmnts: []common.FormElement{
@@ -16,69 +16,84 @@ func (b S3Stream) LoginForm() common.Form {
 				Value: backendType,
 			},
 			{
-				Name:        "endpoint",
-				Type:        "text",
-				Placeholder: "https://s3.example.com",
-				Description: "S3 endpoint URL. Leave empty for AWS.",
-			},
-			{
-				Name:        "region",
-				Type:        "text",
-				Placeholder: "us-east-1",
-				Description: "AWS region for the S3 client.",
-			},
-			{
 				Name:        "access_key_id",
 				Type:        "text",
-				Description: "Static access key. Leave empty to use the AWS credential chain.",
+				Placeholder: "Access Key ID*",
 			},
 			{
 				Name:        "secret_access_key",
 				Type:        "password",
-				Description: "Static secret key for the access key.",
+				Placeholder: "Secret Access Key*",
 			},
 			{
-				Name:        "session_token",
-				Type:        "password",
-				Description: "Session token for temporary static keys.",
+				Name:        "advanced",
+				Type:        "enable",
+				Placeholder: "Advanced",
+				Target: []string{
+					"s3_region",
+					"s3_endpoint",
+					"s3_role_arn",
+					"s3_session_token",
+					"s3_path",
+					"s3_encryption_key",
+					"s3_number_thread",
+					"s3_timeout",
+					"s3_metadata",
+				},
 			},
 			{
-				Name:        "profile",
+				Id:          "s3_region",
+				Name:        "region",
 				Type:        "text",
-				Description: "Shared credentials profile name.",
+				Placeholder: "Region",
 			},
 			{
+				Id:          "s3_endpoint",
+				Name:        "endpoint",
+				Type:        "text",
+				Placeholder: "Endpoint",
+			},
+			{
+				Id:          "s3_role_arn",
 				Name:        "role_arn",
 				Type:        "text",
-				Description: "Assume this role before S3 calls.",
+				Placeholder: "Role ARN",
 			},
 			{
-				Name:        "external_id",
+				Id:          "s3_session_token",
+				Name:        "session_token",
 				Type:        "text",
-				Description: "External ID for the assumed role.",
+				Placeholder: "Session Token",
 			},
 			{
-				Name:        "role_session_name",
+				Id:          "s3_path",
+				Name:        "path",
 				Type:        "text",
-				Placeholder: "filestash-s3-stream",
-				Description: "Session name for the assumed role.",
+				Placeholder: "Path",
 			},
 			{
-				Name:        "path_style",
-				Type:        "enable",
-				Default:     false,
-				Description: "Use path-style bucket addresses.",
-			},
-			{
+				Id:          "s3_encryption_key",
 				Name:        "encryption_key",
-				Type:        "password",
-				Description: "Base64 32-byte key for SSE-C. Leave empty to turn SSE-C off.",
+				Type:        "text",
+				Placeholder: "Encryption Key",
 			},
 			{
-				Name:        "list_timeout",
+				Id:          "s3_number_thread",
+				Name:        "number_thread",
+				Type:        "text",
+				Placeholder: "Num. Thread",
+			},
+			{
+				Id:          "s3_metadata",
+				Name:        "metadata",
+				Type:        "text",
+				Placeholder: "Metadata: file-owner=1000,file-group=1000",
+			},
+			{
+				Id:          "s3_timeout",
+				Name:        "timeout",
 				Type:        "number",
-				Default:     30,
-				Description: "List timeout in seconds. The default is 30.",
+				Placeholder: "List Object Timeout",
 			},
 		},
 	}
