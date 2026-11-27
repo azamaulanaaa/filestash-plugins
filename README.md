@@ -315,7 +315,8 @@ See the [smolvm documentation](docs/smolvm.md) for the full list.
   `smolvm-clean.sh`, `smolvm-exec.sh`, and `smolvm-serve.sh` helpers.
 - `smol/` contains the smolvm base machine, the shared `init.sh`
   provisioning script, and the pack build script.
-- `docs/` contains the check, the release, and the smolvm documents.
+- `docs/` contains the check, the release, the smolvm, and the Filestash
+  plugin documents.
 - `cog.toml` contains the `Cocogitto` settings for commits, changelog,
   and tags.
 - `Makefile` contains the command targets for setup, checks, and
@@ -334,6 +335,14 @@ See the [smolvm documentation](docs/smolvm.md) for the full list.
   and the release steps.
 - The [smolvm](docs/smolvm.md) describes the sandbox settings,
   the pack cache, and the known limits.
+- The [Filestash plugins](docs/filestash-plugins.md) document describes the
+  plugin families and the core interfaces.
+- The [plugin development guide](docs/filestash-plugin-development.md) gives
+  build steps for compiled, runtime, and Rust WASM plugins.
+- The [runtime plugin reference](docs/filestash-plugin-runtime.md) describes
+  the archive format, the module types, and the permissions.
+- The [plugin limitations](docs/filestash-plugin-limitations.md) document
+  records the limits and the security notes.
 
 ## License
 
