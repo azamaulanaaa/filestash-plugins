@@ -7,8 +7,9 @@ import (
 	"time"
 )
 
-// ExampleAdapter shows the mapping from admin params to the flow.
-// Copy this type into a compiled plugin. It imports no Filestash code.
+// ExampleAdapter maps admin params to the flow.
+// The plugin glue in filestash.go uses this adapter.
+// This file imports no Filestash code.
 type ExampleAdapter struct {
 	Flow Flow
 }

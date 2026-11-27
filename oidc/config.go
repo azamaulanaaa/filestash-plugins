@@ -1,6 +1,6 @@
-// Package oidc implements the first slice of an OpenID Connect login flow.
+// Package oidc implements an OpenID Connect login flow for Filestash.
 // The package uses the Go standard library only.
-// A compiled plugin can call the flow through the local adapter example.
+// The plugin glue in filestash.go compiles with the fts5 or filestash build tag.
 package oidc
 
 import "time"
