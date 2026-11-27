@@ -351,12 +351,13 @@ Build and wire the plugin in these steps:
 
 1. Copy the `oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
 2. Add a blank import for the plugin in `server/plugin/index.go`.
-3. Implement `Setup()` with the form keys from the wiring document.
-4. Build the server with the `fts5` build tag.
-5. Open `/about` and check that `oidc` appears in the plugin list.
+3. Build the server with the `fts5` build tag.
+4. Restart the server.
+5. Select `oidc` in the admin authentication settings.
+6. Fill the form with the provider values.
 
 Read [Wire the OIDC package into Filestash](docs/oidc-plugin-wiring.md)
-for the full steps.
+for the full steps and the config keys.
 
 These documents describe the plugin:
 
@@ -364,8 +365,8 @@ These documents describe the plugin:
   and the limits.
 - The [decisions](docs/oidc-plugin-decisions.md) give one answer and one
   reason for each open question.
-- The [wiring document](docs/oidc-plugin-wiring.md) covers the adapter, the
-  build, and the config keys.
+- The [wiring document](docs/oidc-plugin-wiring.md) covers the plugin glue,
+  the build, and the config keys.
 - The [plugin overview](docs/filestash-plugins.md) covers the plugin system.
 - The [development guide](docs/filestash-plugin-development.md) covers the
   build paths.

@@ -1,96 +1,59 @@
 # Wire the OIDC package into Filestash
 
-This document shows how a maintainer connects the `oidc` package to a
-compiled Filestash plugin. The package holds the login logic. The plugin
-holds the Filestash interface, the form, and the HTTP writes.
-
-The package imports no Filestash code. Copy the `oidc/` folder into the
-Filestash tree at `server/plugin/plg_authentication_oidc/oidc/`.
+The `oidc` package holds the login logic and the Filestash plugin glue.
+The glue lives in `oidc/filestash.go` behind the `fts5 || filestash`
+build tag. The other files use the Go standard library only.
+Copy the `oidc/` folder into the Filestash tree at
+`server/plugin/plg_authentication_oidc/oidc/`.
 The import path then matches the Filestash module.
 The blank import of the plugin package compiles the copied folder.
 The build needs no module download.
 
-## Wire the adapter
+## Included glue
 
-The adapter maps `middleware.identity_provider.params` into a `Config` value.
-It then calls the flow. The flow builds the redirect and maps the claims.
+The plugin registers itself in `init()`:
 
-```go
-package plg_authentication_oidc
+- `common.Hooks.Register.AuthenticationMiddleware("oidc", Plugin{})` adds
+  the `oidc` entry to the admin list.
+- `common.Hooks.Register.OnConfig(clearFlowCache)` clears the flow cache
+  when the config changes.
 
-import (
-    "context"
-    "net/http"
-    "time"
+`Setup()` returns the admin form. The form element names are the
+`idpParams` keys in the table below.
+`EntryPoint()` reads the original `state` from the request query and sends
+a `303` redirect to the provider.
+`Callback()` reads `state` and `code` from the form data and returns the
+session attributes.
+On error, both methods log a safe debug message and return
+`common.ErrAuthenticationFailed`.
 
-    . "github.com/mickael-kerjean/filestash/server/common"
+The glue caches one `*Flow` per config map on first use.
+It keys the cache with the JSON form of the params and clears the cache on
+a config change.
+One package-level `*http.Client` with a 10 second timeout serves discovery
+and JWKS requests.
+The library keeps the state, token, and claim checks.
 
-    "github.com/mickael-kerjean/filestash/server/plugin/plg_authentication_oidc/oidc"
-)
+## Build tag
 
-func init() {
-    Hooks.Register.AuthenticationMiddleware("oidc", Plugin{})
-}
-
-type Plugin struct{}
-
-func newAdapter(params map[string]string) (oidc.ExampleAdapter, error) {
-    client := &http.Client{Timeout: 10 * time.Second}
-    keys := &oidc.HTTPKeyStore{Client: client}
-    adapter, err := oidc.NewExampleAdapter(params, client, keys)
-    if err != nil {
-        return oidc.ExampleAdapter{}, err
-    }
-
-    keys.Endpoint = adapter.Flow.Endpoints.JWKS
-    return adapter, nil
-}
-
-func (Plugin) EntryPoint(
-    idpParams map[string]string,
-    req *http.Request,
-    res http.ResponseWriter,
-) error {
-    adapter, err := newAdapter(idpParams)
-    if err != nil {
-        return oidc.ErrAuthenticationFailed
-    }
-
-    original := req.URL.Query().Get("state")
-    address, err := adapter.EntryPoint(original)
-    if err != nil {
-        return oidc.ErrAuthenticationFailed
-    }
-
-    http.Redirect(res, req, address, http.StatusSeeOther)
-    return nil
-}
-
-func (Plugin) Callback(
-    formData map[string]string,
-    idpParams map[string]string,
-    res http.ResponseWriter,
-) (map[string]string, error) {
-    adapter, err := newAdapter(idpParams)
-    if err != nil {
-        return nil, oidc.ErrAuthenticationFailed
-    }
-
-    return adapter.Callback(context.Background(), formData["state"], formData["code"])
-}
-```
-
-The plugin writes the redirect with status `303`. The flow keeps the keys of
-the original state value. The flow adds one `oidc` key with an encrypted
-payload. The callback reads that key and rejects a changed or old value.
+The `filestash.go` file uses the `fts5 || filestash` build tag.
+This repository's `go build`, `go vet`, and `go test` checks do not set the
+tag, so they skip the glue.
+The Filestash build sets `fts5` and compiles the glue.
 
 ## Build the plugin
 
 1. Copy the `oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
-2. Add the plugin package to `server/plugin/index.go` as a blank import.
-3. Implement `Setup()` with the form keys in the table below.
-4. Build the server with the `fts5` build tag.
-5. Open `/about` and check that `oidc` appears in the plugin list.
+2. Add this blank import to `server/plugin/index.go`:
+
+    ```go
+    _ "github.com/mickael-kerjean/filestash/server/plugin/plg_authentication_oidc/oidc"
+    ```
+
+3. Build the server with the `fts5` build tag.
+4. Restart the server.
+5. Select `oidc` in the admin authentication settings.
+6. Fill the form with the provider values.
 
 The admin stores the form values in `middleware.identity_provider.params`.
 The core applies Go templates to those values before it calls the plugin.
@@ -120,12 +83,11 @@ The `endpoints` value uses the keys `authorization`, `token`, `jwks`, and
 
 ## Boundaries
 
-The adapter returns only session attributes. It does not return tokens, the
+The plugin returns only session attributes. It does not return tokens, the
 client secret, or the state key. The package blocks those attribute names.
-The plugin may map any `*oidc.Error` to `oidc.ErrAuthenticationFailed`.
 
-Cache the adapter in `Onload` when the server starts. A cached adapter keeps
-the discovery document and the JWKS keys in memory. Refetch the JWKS keys
-once when the ID token names an unknown key ID.
+The plugin caches one flow per config on first use. It clears the cache when
+the config changes. A cached flow keeps the discovery result in memory. The
+flow refetches the JWKS keys once when the ID token names an unknown key ID.
 
 Test the plugin against the exact Filestash commit that you deploy.

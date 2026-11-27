@@ -33,7 +33,7 @@ The plugin registers itself in `init()`:
 
 ```go
 func init() {
-    Hooks.Register.AuthenticationMiddleware("oidc", OIDC{})
+    Hooks.Register.AuthenticationMiddleware("oidc", Plugin{})
 }
 ```
 
@@ -107,8 +107,10 @@ The core templates each value before it calls the plugin.
 | State key | `state_key` | Encrypt and sign the login state |
 | Endpoints | `endpoints` | Override discovered URLs when needed |
 | Token auth | `token_auth` | Select basic or post client authentication |
-| Userinfo | `userinfo` | Enable the userinfo endpoint call |
 | Clock skew | `clock_skew` | Allow a small time difference in seconds |
+
+The `endpoints` value uses the keys `authorization`, `token`, `jwks`, and
+`userinfo`.
 
 The redirect URI path must equal `/api/session/auth/`.
 The host must match `general.host` or `APPLICATION_URL`.
@@ -149,7 +151,8 @@ The code challenge must use the S256 method.
 The ID token nonce must equal the nonce from the encrypted state.
 The plugin checks the ID token issuer against the configured issuer.
 The plugin checks that the audience contains the client ID.
-The plugin caches discovery data and JWKS keys at startup.
+The plugin caches discovery data and JWKS keys on first use, cleared on
+config change.
 It refreshes JWKS keys once when it meets an unknown `kid`.
 
 On error, the plugin returns `ErrAuthenticationFailed` for a user retry.
