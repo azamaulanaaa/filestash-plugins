@@ -25,10 +25,10 @@ stores object bytes.
 
 ## Install
 
-- Copy the `s3/` directory to the Filestash plugin tree.
+- Copy the `plugins/s3/` directory to the Filestash plugin tree.
 
   ```sh
-  cp -R s3 server/plugin/plg_backend_s3_stream
+  cp -R plugins/s3 server/plugin/plg_backend_s3_stream
   ```
 
 - Remove the upstream S3 blank import from `server/plugin/index.go`.
