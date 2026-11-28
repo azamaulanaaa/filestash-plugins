@@ -1,0 +1,274 @@
+diff --git a/public/assets/pages/filespage/modal_share.js b/public/assets/pages/filespage/modal_share.js
+index 9967a75..ccf3a42 100644
+--- a/public/assets/pages/filespage/modal_share.js
++++ b/public/assets/pages/filespage/modal_share.js
+@@ -5,14 +5,13 @@ import assert from "../../lib/assert.js";
+ import ajax from "../../lib/ajax.js";
+ import { forwardURLParams, join } from "../../lib/path.js";
+ import { qs, qsa, safe } from "../../lib/dom.js";
+-import { randomString } from "../../lib/random.js";
+ import { animate } from "../../lib/animate.js";
+ import { createForm, mutateForm } from "../../lib/form.js";
+ import { formTmpl } from "../../components/form.js";
+ import notification from "../../components/notification.js";
+ import t from "../../locales/index.js";
+ 
+-import { currentPath, isDir } from "./helper.js";
++import { currentPath } from "./helper.js";
+ 
+ const IMAGE = {
+     COPY: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj4KICA8cGF0aCBzdHlsZT0iZmlsbDojMDAwMDAwO2ZpbGwtb3BhY2l0eTowLjUzMzMzMzM2O3N0cm9rZS13aWR0aDowLjYzOTk5OTk5IiBkPSJNNDY0IDBIMTQ0Yy0yNi41MSAwLTQ4IDIxLjQ5LTQ4IDQ4djQ4SDQ4Yy0yNi41MSAwLTQ4IDIxLjQ5LTQ4IDQ4djMyMGMwIDI2LjUxIDIxLjQ5IDQ4IDQ4IDQ4aDMyMGMyNi41MSAwIDQ4LTIxLjQ5IDQ4LTQ4di00OGg0OGMyNi41MSAwIDQ4LTIxLjQ5IDQ4LTQ4VjQ4YzAtMjYuNTEtMjEuNDktNDgtNDgtNDh6TTM2MiA0NjRINTRhNiA2IDAgMCAxLTYtNlYxNTBhNiA2IDAgMCAxIDYtNmg0MnYyMjRjMCAyNi41MSAyMS40OSA0OCA0OCA0OGgyMjR2NDJhNiA2IDAgMCAxLTYgNnptOTYtOTZIMTUwYTYgNiAwIDAgMS02LTZWNTRhNiA2IDAgMCAxIDYtNmgzMDhhNiA2IDAgMCAxIDYgNnYzMDhhNiA2IDAgMCAxLTYgNnoiLz4KPC9zdmc+Cg==",
+@@ -26,9 +25,8 @@ export default function(render, { path }) {
+         <div class="component_share">
+             <h2>${t("Create a New Link")}</h2>
+             <div class="share--content link-type no-select">
+-                <button data-role="viewer">${t("Viewer")}</button>
+-                <button data-role="editor">${t("Editor")}</button>
+-                <button data-role="uploader" class="${isDir(path) ? "" : "hidden"}">${t("Uploader")}</button>
++                <button data-role="view">${t("View")}</button>
++                <button data-role="edit">${t("Edit")}</button>
+             </div>
+             <div data-bind="share-body"></div>
+         </div>
+@@ -39,8 +37,7 @@ export default function(render, { path }) {
+ 
+     const state = {
+         /** @type {object} */ form: {},
+-        /** @type {any[] | null} */ links: null,
+-        /** @type {string} */ slug: randomString(7),
++        /** @type {any[]} */ links: [],
+     };
+ 
+     // feature: select
+@@ -50,9 +47,8 @@ export default function(render, { path }) {
+         return rxjs.EMPTY;
+     });
+     effect(rxjs.merge(
+-        onClick(qs($modal, `[data-role="viewer"]`)).pipe(toggle("viewer")),
+-        onClick(qs($modal, `[data-role="editor"]`)).pipe(toggle("editor")),
+-        onClick(qs($modal, `[data-role="uploader"]`)).pipe(toggle("uploader")),
++        onClick(qs($modal, `[data-role="view"]`)).pipe(toggle("view")),
++        onClick(qs($modal, `[data-role="edit"]`)).pipe(toggle("edit")),
+         role$.asObservable(),
+     ).pipe(rxjs.tap(() => {
+         const ctrl = role$.value === null ? ctrlListShares : ctrlCreateShare;
+@@ -68,7 +64,6 @@ export default function(render, { path }) {
+         ctrl(createRender(qs($modal, `[data-bind="share-body"]`)), {
+             formState: {
+                 path,
+-                slug: state.slug,
+                 ...state.form,
+             },
+             formLinks: state.links,
+@@ -76,27 +71,26 @@ export default function(render, { path }) {
+                 const role = shareObjToRole(data);
+                 state.form = {
+                     ...data,
+-                    url_enable: !!data.url,
+-                    password_enable: !!data.password,
+-                    expire_enable: !!data.expire,
+-                    users_enable: !!data.users,
++                    expire: data.expire ? new Date(data.expire).toISOString().slice(0, 10) : "",
+                 };
+                 role$.next(role);
+             },
+-            save: async({ id, url, ...data }) => {
++            save: async(id, data) => {
+                 const body = { path, ...data, ...roleToShareObj(role$.value) };
+-                await ajax({
++                const { response } = await ajax({
+                     method: "PUT",
+                     body,
+                     url: `api/share/${id}`,
+                 }).toPromise();
+-                state.slug = randomString(7);
++                const result = typeof response === "string" ? JSON.parse(response) : response;
++                const shareId = result?.id || result?.data?.id || id;
+                 assert.truthy(state.links).push({
+-                    id,
++                    id: shareId,
+                     ...body,
+                     path: body.path.substring(currentPath().length - 1),
+                 });
+                 role$.next(null);
++                return shareId;
+             },
+             remove: async({ id }) => {
+                 await ajax({
+@@ -192,13 +186,13 @@ async function ctrlCreateShare(render, { save, formState }) {
+         location.origin + enc(currentPath()),
+         enc(formState.path),
+     );
+-    let id = formState.id || formState.slug;
++    let linkId = formState.id || newLinkId();
+     const $page = createElement(`
+         <div>
+             <h2 class="no-select pointer">${t("Advanced")}<span><img class="component_icon" draggable="false" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+CiAgPHBhdGggc3R5bGU9ImZpbGw6IzAwMDAwMDtmaWxsLW9wYWNpdHk6MC41MzMzMzMyMSIgZD0ibSA3LjcwNSw4LjA0NSA0LjU5LDQuNTggNC41OSwtNC41OCAxLjQxLDEuNDEgLTYsNiAtNiwtNiB6IiAvPgogIDxwYXRoIGZpbGw9Im5vbmUiIGQ9Ik0wLS4yNWgyNHYyNEgweiIgLz4KPC9zdmc+Cg==" alt="arrow_bottom"></span></h2>
+             <form class="share--content restrictions no-select"></form>
+             <div class="shared-link">
+-                <input name="create" class="copy" type="text" readonly="" value="${compactURL(location.origin + toHref("/s/" + id))}">
++                <input name="create" class="copy" type="text" readonly="" value="${compactURL(location.origin + toHref("/s/" + linkId))}">
+                 <button title="Copy URL">
+                     <img class="component_icon" draggable="false" src="${IMAGE.COPY}" alt="copy">
+                 </button>
+@@ -210,74 +204,19 @@ async function ctrlCreateShare(render, { save, formState }) {
+ 
+     // feature1: setup the shared link form
+     const formSpec = {
+-        users_enable: {
+-            type: "enable",
+-            label: t("Only for users"),
+-            target: ["users"],
+-            default: false,
+-        },
+-        users: {
+-            id: "users",
+-            type: "text",
+-            placeholder: "name0@email.com,name1@email.com",
+-        },
+-        password_enable: {
+-            label: t("Password"),
+-            type: "enable",
+-            target: ["password"],
+-            default: false,
+-        },
+-        password: {
+-            id: "password",
+-            type: "text",
+-            placeholder: t("Password"),
+-        },
+-        expire_enable: {
+-            label: t("Expiration"),
+-            type: "enable",
+-            target: ["expire"],
+-            default: false,
+-        },
+         expire: {
+             id: "expire",
+             type: "date",
+         },
+-        url_enable: {
+-            label: "link",
+-            type: "enable",
+-            target: ["link"],
+-            default: false,
+-        },
+-        url: {
+-            id: "link",
+-            type: "text",
+-        },
+         path: {
+             type: "hidden",
+         },
+     };
+     const tmpl = formTmpl({
+         renderNode: () => createElement("<div></div>"),
+-        renderLeaf: ({ label, type }) => {
+-            if (type !== "enable") return createElement("<label></label>");
+-            const title =
+-                  label === "users_enable"
+-                      ? t("Only for users")
+-                      : label === "expire_enable"
+-                          ? t("Expiration")
+-                          : label === "password_enable"
+-                              ? t("Password")
+-                              : label === "url_enable"
+-                                  ? t("Custom Link url")
+-                                  : assert.fail("unknown label");
+-            return createElement(`
+-                <div class="component_supercheckbox">
+-                    <label class="ellipsis">
+-                        <span data-bind="children"></span>
+-                        <span class="label">${title}</span>
+-                    </label>
+-                </div>
+-            `);
++        renderLeaf: ({ label }) => {
++            if (label === "expire") return createElement(`<label>${t("Expiration")}</label>`);
++            return createElement("<label></label>");
+         },
+     });
+     const $form = await createForm(mutateForm(formSpec, formState), tmpl);
+@@ -299,12 +238,6 @@ async function ctrlCreateShare(render, { save, formState }) {
+         });
+         $body.classList.add("hidden");
+     };
+-    // sync editable custom link input with link id
+-    effect(rxjs.fromEvent(qs($form, `[name="url"]`), "keyup").pipe(rxjs.tap((e) => {
+-        id = e.target.value.replaceAll(new RegExp("[^0-9A-Za-z\-]", "g"), "") || formState.id || formState.slug;
+-        qs(assert.type($form.closest(".component_share"), HTMLElement), `input[name="create"]`).value = compactURL(location.origin + toHref("/s/" + id));
+-    })));
+-
+     // feature: create a shared link
+     const $copy = qs($page, `[alt="copy"]`);
+     effect(onClick(qs($page, ".shared-link")).pipe(
+@@ -312,12 +245,13 @@ async function ctrlCreateShare(render, { save, formState }) {
+         rxjs.switchMap(async() => {
+             const form = new FormData(assert.type(qs(document.body, ".component_share form"), HTMLFormElement));
+             const body = [...form].reduce((acc, [key, value]) => {
+-                if (form.has(`${key}_enable`)) acc[key] = value;
++                if (key === "expire") acc[key] = value;
+                 return acc;
+-            }, { id, path: form.get("path") });
++            }, { path: form.get("path") });
+             $copy.setAttribute("src", IMAGE.LOADING);
+-            const link = location.origin + forwardURLParams(toHref(`/s/${id}`), ["share"]);
+-            await save(body);
++            linkId = await save(linkId, body);
++            qs($page, `[name="create"]`).value = compactURL(location.origin + toHref("/s/" + linkId));
++            const link = location.origin + forwardURLParams(toHref(`/s/${linkId}`), ["share"]);
+             copyToClipboard(link);
+             notification.info(t("The link was copied in the clipboard"));
+         }),
+@@ -330,34 +264,31 @@ async function ctrlCreateShare(render, { save, formState }) {
+     ));
+ }
+ 
++function newLinkId() {
++    const bytes = new Uint8Array(16);
++    crypto.getRandomValues(bytes);
++    let binary = "";
++    for (const byte of bytes) binary += String.fromCharCode(byte);
++    return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
++}
++
+ function roleToShareObj(role) {
++    const mode = role === "edit" ? "edit" : "view";
+     return {
+-        can_read: (function(r) {
+-            if (r === "viewer") return true;
+-            else if (r === "editor") return true;
+-            return false;
+-        }(role)),
+-        can_write: (function(r) {
+-            if (r === "editor") return true;
+-            return false;
+-        }(role)),
+-        can_upload: (function(r) {
+-            if (r === "uploader") return true;
+-            else if (r === "editor") return true;
+-            return false;
+-        }(role)),
++        mode,
++        can_read: true,
++        can_write: mode === "edit",
++        can_upload: mode === "edit",
+     };
+ }
+ 
+ function shareObjToRole({ can_read, can_write, can_upload }) {
+     if (can_read === true && can_write === false && can_upload === false) {
+-        return "viewer";
+-    } else if (can_read === false && can_write === false && can_upload === true) {
+-        return "uploader";
+-    } else if (can_read === true && can_write === true && can_upload === true) {
+-        return "editor";
++        return "view";
++    } else if (can_read === true && can_write === true) {
++        return "edit";
+     }
+-    return undefined;
++    return "view";
+ }
+ 
+ function compactURL(url, max = 38) {
