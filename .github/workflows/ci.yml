@@ -86,7 +86,7 @@ jobs:
           persist-credentials: false
       - name: Install tools with cache
         if: matrix.install_args != ''
-        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           cache: true
           version: "2026.11.8"
@@ -108,7 +108,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Go with cache
-        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           cache: true
           version: "2026.11.8"
@@ -130,7 +130,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Python with cache
-        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           cache: true
           version: "2026.11.8"
