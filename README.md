@@ -345,11 +345,11 @@ Read these facts before you use the plugin:
 - The login uses the authorization code flow with PKCE.
 - The plugin checks RS256 ID tokens with the Go standard library. It adds no
   new dependency to `go.mod`.
-- The tests in `oidc/` run offline. Run `go test ./...` before you deploy.
+- The tests in `plugins/oidc/` run offline. Run `go test ./...` before you deploy.
 
 Build and wire the plugin in these steps:
 
-1. Copy the `oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
+1. Copy the `plugins/oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
 2. Add a blank import for the plugin in `server/plugin/index.go`.
 3. Build the server with the `fts5` build tag.
 4. Restart the server.

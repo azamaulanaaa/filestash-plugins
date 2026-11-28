@@ -1,9 +1,9 @@
 # Wire the OIDC package into Filestash
 
 The `oidc` package holds the login logic and the Filestash plugin glue.
-The glue lives in `oidc/filestash.go` behind the `fts5 || filestash`
+The glue lives in `plugins/oidc/filestash.go` behind the `fts5 || filestash`
 build tag. The other files use the Go standard library only.
-Copy the `oidc/` folder into the Filestash tree at
+Copy the `plugins/oidc/` folder into the Filestash tree at
 `server/plugin/plg_authentication_oidc/oidc/`.
 The import path then matches the Filestash module.
 The blank import of the plugin package compiles the copied folder.
@@ -43,7 +43,7 @@ The Filestash build sets `fts5` and compiles the glue.
 
 ## Build the plugin
 
-1. Copy the `oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
+1. Copy the `plugins/oidc/` folder to `server/plugin/plg_authentication_oidc/oidc/`.
 2. Add this blank import to `server/plugin/index.go`:
 
     ```go
