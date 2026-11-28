@@ -1,0 +1,5 @@
+# Do not upload local scratch data to the smolvm guest.
+.tmp/
+.opencode/
+.cache/
+.smolvm/

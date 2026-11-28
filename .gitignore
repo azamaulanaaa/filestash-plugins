@@ -8,3 +8,6 @@
 
 # smolvm runtime state. Created by any smolvm CLI call from this directory.
 .smolvm/
+
+# Local scratch space for plugin build checks.
+.tmp/

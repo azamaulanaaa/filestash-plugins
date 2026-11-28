@@ -19,7 +19,16 @@ if [[ ! -f go.mod ]]; then
   exit 0
 fi
 
-unformatted=$(gofmt -l .)
+mapfile -d '' -t files < <(
+  git ls-files -z --cached --others --exclude-standard -- '*.go'
+)
+
+if ((${#files[@]} == 0)); then
+  echo "no Go files"
+  exit 0
+fi
+
+unformatted=$(gofmt -l -- "${files[@]}")
 if [[ -n "$unformatted" ]]; then
   echo "error: gofmt found Go files that need formatting." >&2
   echo "$unformatted" >&2
