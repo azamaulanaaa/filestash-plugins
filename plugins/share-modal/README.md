@@ -4,7 +4,7 @@ This plugin changes the Filestash share modal at runtime.
 The ZIP holds one `patch` module named `index.diff`.
 The module changes `public/assets/pages/filespage/modal_share.js`.
 This plugin adds no WASM module and no backend code.
-The backend share plugin is a separate issue.
+The backend share plugin is in `plugins/share/`.
 
 ## Upstream baseline
 

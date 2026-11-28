@@ -43,7 +43,7 @@ Their expiry value still applies.
 Older short ids keep working. The plugin does not rewrite them.
 
 The plugin keeps the existing share modal.
-A frontend patch belongs to a separate issue.
+The frontend patch is in `plugins/share-modal/`.
 
 ## Paths
 

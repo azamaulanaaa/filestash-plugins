@@ -1100,7 +1100,7 @@ the host:
 
 ```bash
 make smolvm-exec ARGS='bash scripts/ci-plugins.sh'
-make smolvm-exec ARGS='bash share-modal/build.sh'
+make smolvm-exec ARGS='bash plugins/share-modal/build.sh'
 ```
 
 The sandbox mounts the repository read-only. The build scripts write their
