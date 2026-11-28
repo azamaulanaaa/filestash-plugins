@@ -1090,40 +1090,21 @@ make smolvm-exec ARGS='touch /workspace/ISOLATION_PROBE'
 
 The last example fails. The mount is read-only.
 
-## Release in the sandbox
+## Plugin builds in the sandbox
 
-`make release` runs `cog bump --auto` in the sandbox when smolvm is
-available. The bump needs a writable repository. The repository mount
-stays read-only. The guest clones `/workspace` to a writable temp
-directory. It runs the bump in the clone. It returns the changelog, one
-version commit, and the tag as a git bundle. The host validates the
-bundle and applies it.
+This repository has no version bump target. Releases use per-plugin tags
+and the GitHub workflow. See [Release a plugin](release.md).
 
-The guest removes the `origin` remote before the bump. The release
-cannot push or fetch. The pre-commit hook runs `scripts/ci.sh` in the
-clone. `SMOLVM_ENABLED=0` stops a second sandbox run.
-
-The host checks the bundle before it changes a ref. It checks the tag,
-the commit parent, the changed path, and the email. It applies the
-commit with `git merge --ff-only`. A failure deletes the fetched tag. It
-resets the host only when the host is on the captured branch at the
-guest commit with a clean worktree. A user commit or a dirty file stays.
-The tag stays local.
-
-Local mode needs a normal checkout, not a linked worktree. The
-repository mount must contain the git directory. Remote mode stages the
-git data and can use a linked worktree.
-
-Set `SMOLVM_ENABLED=0` to force the host path. Set
-`SMOLVM_ENABLED=1` to require smolvm. The run then exits 3 when no
-sandbox is available. Set `SMOLVM_ADDR` to use a remote server. See
-[SMOLVM_ENABLED](#smolvm_enabled) and [Remote mode](#remote-mode).
-
-A dry run changes nothing. Run:
+Use the sandbox for the plugin builds when Go or the build tools are not on
+the host:
 
 ```bash
-make release ARGS='--dry-run'
+make smolvm-exec ARGS='bash scripts/ci-plugins.sh'
+make smolvm-exec ARGS='bash share-modal/build.sh'
 ```
+
+The sandbox mounts the repository read-only. The build scripts write their
+downloads and output to `/tmp`, so the mount stays unchanged.
 
 ## Targets
 
@@ -1149,12 +1130,6 @@ make release ARGS='--dry-run'
   [Clean the sandbox](#clean-the-sandbox).
 - `make smolvm-exec` runs one command inside the sandbox. See
   [Run a command in the sandbox](#run-a-command-in-the-sandbox).
-- `make release` runs `cog bump --auto` in the sandbox when smolvm is
-  available. The repository mount stays read-only. The guest clones it
-  to a writable directory. The host applies the returned bundle. In auto
-  mode without a sandbox it prints a warning and runs the bump on the
-  host. With `SMOLVM_ENABLED=1` it exits 3 when no sandbox is available.
-  See [Release in the sandbox](#release-in-the-sandbox).
 - `make smolvm-preflight` probes the host and prints key=value
   lines. Exits 0 when ready, 1 when blocked.
 - `make smolvm-verify` verifies the isolation from inside the guest
@@ -1259,8 +1234,8 @@ propagation, and `smolvm-clean` ran on that host.
 Remote runs used `smolvm serve` v1.35.4 and v1.33.0. The session flow
 on v1.35.4 ran start, read, stdin, local-directory upload, and delete.
 The v1.33.0 server has no session routes. Those runs used the stream
-and buffered paths. The remote release path ran on v1.35.5 with the
-cache disk off and a cold init.
+and buffered paths. A remote run with the cache disk off and a cold init
+ran on v1.35.5.
 
 These paths are not verified:
 
@@ -1268,7 +1243,8 @@ These paths are not verified:
   `make smolvm-exec`. A live cache test mounted a 1 GiB seed. A synced
   marker write survived the publish, and a second machine saw the
   marker.
-- The local release path. No live `smolvm machine run` release ran.
+- The local plugin build path. No live `smolvm machine run` plugin build
+  ran.
 - Remote cleanup of a real cache base.
 - The isolation check on a KVM host. `make smolvm-verify` has not
   printed `result=isolation_held` there.

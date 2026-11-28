@@ -1,351 +1,99 @@
-# Guide
-
-![Checks](https://github.com/azamaulanaaa/init/actions/workflows/ci.yml/badge.svg)
-
-The sections below show how to install the hooks, run the checks,
-commit, and release a version.
-
-## Go starter
-
-This repository includes a minimal Go project starter. The program
-prints a short greeting when it runs.
-
-The module is `github.com/azamaulanaaa/init/go`. The library lives in
-`greeting/`. The binary lives in `cmd/greeter/`.
-
-Build the project with this command:
-
-```bash
-go build ./...
-```
-
-Check the project with these commands:
-
-```bash
-go test ./...
-go vet ./...
-```
-
-Run the project with this command:
-
-```bash
-go run ./cmd/greeter
-```
-
-## Customize this template
-
-Replace these values before you use this template:
-
-- The default branch name `main` in `cog.toml` and `ci.yml`. Use your
-  default branch name.
-- The copyright holder in `LICENSE` and `README.md`. Use your name.
-
-To add the checks and tools to an existing repository, see
-[Add the checks and tools](docs/adopt.md).
-
-## Requirements
-
-You need `git` and `make`.
-
-The checks need these tools on `PATH`: `cog`, `dclint`, `dockerfmt`,
-`editorconfig-checker`, `gitleaks`, `go`, `hadolint`, `jactionlint`,
-`markdownlint-cli2`, `shellcheck`, `shfmt`, and `zizmor`.
-
-If you use [`mise`](https://mise.jdx.dev/), run `mise install`. Then
-activate `mise` in your shell so the tools are on `PATH`.
-
-The sandbox needs `smolvm` and a working host accelerator. See
-[Compatibility and limits](#compatibility-and-limits).
-
-## Setup
-
-Run this command from the repository root:
-
-```bash
-make hooks
-```
-
-The target sets `core.hooksPath` to `.githook`. The target also makes
-the three hook files executable.
-
-## Checks
-
-`make ci` runs every check. It calls `scripts/ci.sh`. That script runs
-each `scripts/check-*.sh` file in name order. The run stops when a check
-fails. On a host with smolvm and a working accelerator, the checks run
-inside a smolvm microVM. The microVM is offline and mounts the
-repository read-only at `/workspace`. Without them, `make ci` prints a
-warning and runs the checks on the host. Set `SMOLVM_ENABLED=1` to
-require smolvm. The checks then stop with exit code 3 when smolvm
-cannot run. Set `SMOLVM_ADDR` to run
-the checks on a remote server. The server has no authentication by
-default. Put it behind an authenticated TLS proxy. Set
-`SMOLVM_SERVE_TOKEN` to send a bearer token. The scripts do not print
-the token. See the [smolvm documentation](docs/smolvm.md).
-
-Run these commands to check one area at a time:
-
-```bash
-make check-jactionlint
-make check-bash
-make check-go
-make check-go-vet
-make check-gofmt
-make check-commits
-make check-dclint
-make check-dockerfmt
-make check-editorconfig
-make check-gitleaks
-make check-hadolint
-make check-markdown
-make check-mise
-make check-shfmt
-make check-zizmor
-```
-
-`make check-mise` prints a skip message and exits 0 when `mise` is
-absent. The Go checks also print a skip message and exit 0 when `go` is
-absent. `make help` lists every target.
-
-The checks do not change files. They report a problem and exit non-zero.
-
-Run these commands to use the sandbox:
-
-```bash
-make smolvm
-make smolvm-pack
-make smolvm-preflight
-make smolvm-verify
-make smolvm-exec
-make smolvm-clean
-```
-
-The sandbox is offline: the microVM runs a baked pack and asks the
-registry for nothing. The repository is mounted read-only at
-`/workspace`. `make smolvm-preflight` probes whether this host is
-ready. `make smolvm-verify` checks that the isolation holds from
-inside the guest and from the host. `make smolvm` runs the checks
-inside a smolvm microVM against the live working tree.
-`make smolvm-pack` builds the cached pack that the sandbox runs
-from. It refuses to run while `SMOLVM_ADDR` is set.
-`make smolvm-clean` removes the cached packs and deletes the dangling
-machines of this checkout. Every resource name has an owner:
-`smolvm-build-<owner>-<hash>`, `smolvm-run-<owner>-*`, and
-`smolvm-remote-<owner>-*`. With a remote address it also deletes
-`smolvm-ci-<owner>-<key>.qcow2` cache bases on the server. In local mode
-the owner is the first 12 hex characters of the SHA-256 of the canonical
-checkout path. Set `SMOLVM_OWNER` to use a name instead. A shared server
-requires `SMOLVM_OWNER`. Use one unique value for each repository. An
-empty value stops a remote command before any API call. The value uses
-lowercase letters, digits, hyphen, and underscore. It starts with a
-letter or a digit. It has at most 16 characters. The target prints the
-plan and asks one time. Use `--dry-run` to print the plan only, or
-`--yes` to skip the prompt. Set `SMOLVM_CLEAN_ASSUME_YES=1` to skip the
-prompt too. A non-interactive run without a skip flag stops with an
-error. Machines and bases of another owner stay. When `SMOLVM_OWNER` is
-unset, a moved checkout gets a new token. Its old resources become
-foreign and are reported, not deleted.
-`make smolvm-exec ARGS='...'` runs one command inside the sandbox.
-Set `SMOLVM_ADDR` to run the checks on a remote `smolvm serve` server.
-Set `SMOLVM_OWNER` to a unique name for this repository. The remote
-path needs `curl`, `tar`, and `git`. It has no host fallback. It sends
-the git metadata with the working tree so the checks can read the
-history. Add `.smolvmignore` at the repository root to keep local files
-out of the upload. See
-[the smolvm documentation](docs/smolvm.md#upload-filter).
-`make smolvm-pack` refuses to run while `SMOLVM_ADDR` is set. Unset the
-variable before you build a local pack.
-
-Set `SMOLVM_CPUS` and `SMOLVM_MEMORY_MB` to change the CPU count and
-memory of the machine. The defaults are 1 CPU and 512 MiB. Each value
-must be a positive integer.
-
-The [smolvm documentation](docs/smolvm.md) describes the environment
-variables, the cache key, and the verify step.
-
-## Format
-
-`make ci` does not write files. Run this command to apply the formatters:
-
-```bash
-make format
-```
-
-The target calls `scripts/format.sh`. That script runs each
-`scripts/format-*.sh` file in name order. The run stops when a formatter
-fails.
-
-Run these commands to apply one formatter at a time:
-
-```bash
-make format-gofmt
-make format-shfmt
-make format-dockerfmt
-make format-dclint
-```
-
-`make format-gofmt` formats the Go files with `gofmt`.
-`make format-shfmt` formats the bash files with `shfmt`.
-`make format-dclint` fixes the Docker Compose files with `dclint`.
-`make format-dockerfmt` formats the Dockerfile and Containerfile files
-with `dockerfmt`. Commit the changed files after `make format`.
-
-GitHub Actions runs the same checks on pull requests and pushes to
-`main`. The workflow is `.github/workflows/ci.yml`. The
-[check pipeline](docs/ci.md) describes the workflow.
-
-## Git hooks
-
-`make hooks` installs three hooks:
-
-- `.githook/commit-msg` checks the commit message with `cog verify`.
-- `.githook/pre-commit` runs `scripts/ci.sh` before each commit.
-- `.githook/pre-push` runs `scripts/ci.sh` before each push.
-
-Do not use `--no-verify` to skip a hook. A failed hook shows a problem.
-Fix the problem. Then commit or push again.
-
-## Commit format
-
-Write every commit subject in this form:
-
-```text
-<type>(<scope>): <description>
-```
-
-`<scope>` is optional. Use one of these types: `feat`, `fix`, `docs`,
-`test`, `refactor`, `perf`, `build`, `ci`, `chore`.
-
-The [release workflow](docs/release.md) describes the format and the
-version rules.
-
-## Release
-
-Run the release on the `main` branch. `cog.toml` permits a bump on that
-branch only. Run this command:
-
-```bash
-make release
-```
-
-`make release` runs `cog bump --auto` in a smolvm microVM when smolvm
-is available. The repository mount stays read-only. The guest clones
-the repository to a writable temporary directory. It runs the bump
-there. It returns the changelog, one version commit, and the tag as a
-git bundle. The host validates the bundle and applies it. The host then
-applies the changelog, the version commit, and the tag.
-
-Auto mode prints a warning and runs `cog bump --auto` on the host when
-smolvm or the accelerator is unavailable. The host path can change the
-repository directly. Set `SMOLVM_ENABLED=0` to force the host path.
-Set `SMOLVM_ENABLED=1` to require the sandbox. The run then exits 3 when
-no sandbox is available. Set `SMOLVM_ADDR` to use a remote `smolvm
-serve` server. See the [smolvm documentation](docs/smolvm.md).
-
-The host applies the bundle only after it validates the bundle. The
-checks cover the tag, the parent commit, the changed path, and the author
-and committer email. A failure does not apply the release. Concurrent
-work stays.
-
-Pass release arguments with `ARGS`. For example:
-
-```bash
-make release ARGS='--dry-run'
-```
-
-`--auto` is the default selector. When `ARGS` holds `--auto`,
-`--version`, `--major`, `--minor`, or `--patch`, the release does not add
-`--auto`.
-
-Run this command to see the next version on the host:
-
-```bash
-cog bump --dry-run --auto
-```
-
-The command changes nothing. A sandbox release with `--dry-run` also
-changes nothing and exits 0.
-
-The first release needs an explicit version. Run one of these commands:
-
-```bash
-make release ARGS='--version 1.0.0'
-make release ARGS='--version 0.1.0'
-```
-
-Use `1.0.0` when the public interface is stable. Use `0.1.0` when the
-interface can change. The flags `--major`, `--minor`, and `--patch` also
-replace `--auto`.
-
-## Compatibility and limits
-
-The local sandbox ran on Linux x86_64 with KVM and smolvm 1.35.1. The
-remote session flow, a streamed stdin, and a local-directory upload ran
-against `smolvm serve` v1.35.4. The streamed exec path ran against
-v1.33.0. Check each version against your server before you rely on a
-feature.
-
-The remote release path ran on `smolvm serve` v1.35.5 with the cache
-disk off.
-
-These paths are not verified:
-
-- The full `make ci` run over HTTP. Live remote runs used
-  `make smolvm-exec`.
-- The local sandbox release path. No live `smolvm machine run` release
-  has run.
-- The release pack build and cache reuse path. The remote release ran
-  with `SMOLVM_SERVE_CACHE=0`.
-- A successful cache publish and a warm init. The tested Windows server
-  attached a seed base but refused every publish.
-- macOS on Apple Silicon. The detection exists, but the path is
-  untested.
-- The isolation check on a KVM host. `make smolvm-verify` has not
-  printed `result=isolation_held` there yet.
-
-See the [smolvm documentation](docs/smolvm.md) for the full list.
+# Filestash plugins
+
+This repository is the distribution home for four
+[Filestash](https://github.com/mickael-kerjean/filestash) plugins: OIDC, S3,
+Share, and Share Modal. The source baseline is Filestash commit
+[`283d75bad7b799ab6233a32a0d5d038c5d2ed3cd`][baseline]. Test each plugin
+against the commit that you deploy. The `/about` page shows the commit of a
+running server.
 
 ## Repository layout
 
-- `.github/workflows/ci.yml` defines the check workflow for GitHub
-  Actions.
-- `.githook/` contains the three Git hooks.
-- `scripts/` contains the check scripts, the format scripts, the
-  `ci.sh` entry point, the release scripts, and the `smolvm.sh`,
-  `smolvm-clean.sh`, `smolvm-exec.sh`, and `smolvm-serve.sh` helpers.
-- `smol/` contains the smolvm base machine, the shared `init.sh`
-  provisioning script, and the pack build script.
-- `docs/` contains the check, the release, the smolvm, and the Filestash
-  plugin documents.
-- `cog.toml` contains the `Cocogitto` settings for commits, changelog,
-  and tags.
-- `Makefile` contains the command targets for setup, checks, and
-  release.
-- `mise.toml` contains the tool version constraints.
-- `go.mod` names the Go module and the Go version.
-- `greeting/` holds the starter library and its test.
-- `cmd/greeter/` holds the starter binary.
-- `LICENSE` contains the license text.
+| Path | Contents |
+| --- | --- |
+| `plugins/oidc/` | OIDC authentication plugin source |
+| `plugins/s3/` | S3 storage plugin source |
+| `plugins/share/` | Share backend plugin source |
+| `plugins/share-modal/` | Runtime patch source and build script |
+| `docs/` | Install, release, and background documents |
+| `scripts/` | Checks, builds, and smolvm helpers |
 
-## Documentation
+OIDC, S3, and Share are compiled into the Filestash binary. Share Modal is a
+runtime ZIP that the server reads at startup.
 
-- The [check pipeline](docs/ci.md) describes how the checks run and how
-  to add a check.
-- The [release workflow](docs/release.md) describes the commit format
-  and the release steps.
-- The [smolvm](docs/smolvm.md) describes the sandbox settings,
-  the pack cache, and the known limits.
-- The [Filestash plugins](docs/filestash-plugins.md) document describes the
-  plugin families and the core interfaces.
-- The [plugin development guide](docs/filestash-plugin-development.md) gives
-  build steps for compiled, runtime, and Rust WASM plugins.
-- The [runtime plugin reference](docs/filestash-plugin-runtime.md) describes
-  the archive format, the module types, and the permissions.
-- The [plugin limitations](docs/filestash-plugin-limitations.md) document
-  records the limits and the security notes.
+## Plugins
+
+| Plugin | Artifact | Install path | Guide |
+| --- | --- | --- | --- |
+| OIDC | Source, compiled authentication | `server/plugin/plg_authentication_oidc/oidc/` | [OIDC guide](plugins/oidc/README.md) |
+| S3 | Source, compiled storage, drop-in `s3` replacement | `server/plugin/plg_backend_s3_stream/` | [S3 guide](plugins/s3/README.md) |
+| Share | Source, compiled share backend | `server/plugin/plg_share_proper/` | [Share guide](plugins/share/README.md) |
+| Share Modal | ZIP, runtime patch | `$FILESTASH_PATH/state/plugins/` | [Modal guide](plugins/share-modal/README.md) |
+
+Read the [install guide](docs/install.md) for the copy steps, the blank
+imports, and the build command for each plugin.
+
+## Deployment notes
+
+- S3 replaces the upstream `plg_backend_s3` plugin. Remove the upstream import
+  from `server/plugin/index.go` and add the `plg_backend_s3_stream` import.
+- Use the same version of Share and Share Modal.
+- OIDC, S3, and Share need a rebuilt Filestash binary.
+- Share Modal needs a server restart. It needs no rebuild.
+
+## CI
+
+The checks run on pushes to `main` and `feature/**`:
+
+- The `plugin-build` job compiles OIDC, S3, and Share against the baseline.
+- The `runtime-plugin` job builds the Share Modal ZIP.
+- `make ci` runs the general checks.
+- `make check-plugins` compiles the compiled plugins.
+- `make build-share-modal` builds the runtime ZIP.
+
+## Release
+
+Each plugin has its own tag: `oidc/v*`, `s3/v*`, `share/v*`, and
+`share-modal/v*`. A compiled plugin publishes a source tarball. Share Modal
+publishes a ZIP. Each release has a SHA-256 checksum file.
+
+Release from `main`, not from a feature branch. Read the
+[release guide](docs/release.md) for the asset names and the workflow steps.
+
+## Publishing
+
+Check the remote. If the checkout has no remote, add one:
+
+```sh
+git remote add origin https://github.com/<owner>/filestash-plugins.git
+git push -u origin main
+```
+
+A tag starts a release. For example, to release S3 version 0.1.0:
+
+```sh
+git tag s3/v0.1.0
+git push origin s3/v0.1.0
+```
+
+## Background
+
+The documents below describe the Filestash plugin system:
+
+- [Plugin overview](docs/filestash-plugins.md)
+- [Plugin development](docs/filestash-plugin-development.md)
+- [Runtime plugins](docs/filestash-plugin-runtime.md)
+- [Plugin limitations](docs/filestash-plugin-limitations.md)
+- [Share plugin design](docs/filestash-share-plugin-design.md)
+- [OIDC design](docs/oidc-plugin-design.md)
+- [OIDC decisions](docs/oidc-plugin-decisions.md)
+- [OIDC wiring](docs/oidc-plugin-wiring.md)
+- [Sandbox checks](docs/smolvm.md)
 
 ## License
 
-This project uses the MIT License. See [`LICENSE`](LICENSE).
+The plugin source in this repository uses the MIT license. See
+[LICENSE](LICENSE). A binary that contains a plugin and Filestash is subject
+to the Filestash AGPLv3 license, because Filestash is AGPLv3.
 
-Copyright (c) 2026 Aza Maulana.
+[baseline]: https://github.com/mickael-kerjean/filestash/tree/283d75bad7b799ab6233a32a0d5d038c5d2ed3cd
