@@ -3,7 +3,10 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - 'oidc/v*'
+      - 's3/v*'
+      - 'share/v*'
+      - 'share-modal/v*'
 
 permissions:
   contents: read
@@ -14,39 +17,91 @@ concurrency:
 
 jobs:
   release:
-    name: Create GitHub Release
+    name: Release ${{ github.ref_name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - name: Check out the repository
+      - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Create the release
+      - name: Install Go and Python
+        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          cache: false
+          version: "2026.11.8"
+          install_args: "go python"
+      - name: Trust the checkout directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Validate the tag
+        id: tag
+        run: |
+          set -euo pipefail
+
+          tag="${GITHUB_REF_NAME}"
+          regex='^(oidc|s3|share|share-modal)/v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
+          if [[ ! "$tag" =~ $regex ]]; then
+            echo "error: the tag does not match <plugin>/v<major>.<minor>.<patch>." >&2
+            exit 1
+          fi
+
+          plugin="${tag%%/*}"
+          version="${tag#*/}"
+          echo "plugin=${plugin}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Build the compiled plugin
+        if: steps.tag.outputs.plugin != 'share-modal'
+        run: scripts/ci-plugins.sh
+      - name: Build the runtime plugin
+        if: steps.tag.outputs.plugin == 'share-modal'
+        run: plugins/share-modal/build.sh
+      - name: Make the source tarball
+        if: steps.tag.outputs.plugin != 'share-modal'
+        env:
+          PLUGIN: ${{ steps.tag.outputs.plugin }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          asset="${PLUGIN}-${VERSION}.tar.gz"
+          mkdir -p dist
+          git archive --format=tar.gz \
+            --prefix="${PLUGIN}-${VERSION}/" \
+            -o "dist/${asset}" HEAD "plugins/${PLUGIN}"
+      - name: Collect the runtime ZIP
+        if: steps.tag.outputs.plugin == 'share-modal'
+        env:
+          PLUGIN: ${{ steps.tag.outputs.plugin }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          asset="${PLUGIN}-${VERSION}.zip"
+          mkdir -p dist
+          cp plugins/share-modal/share-modal.zip "dist/${asset}"
+      - name: Write the checksum
+        env:
+          PLUGIN: ${{ steps.tag.outputs.plugin }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$PLUGIN" == "share-modal" ]]; then
+            asset="${PLUGIN}-${VERSION}.zip"
+          else
+            asset="${PLUGIN}-${VERSION}.tar.gz"
+          fi
+          (cd dist && sha256sum "$asset" > "${asset}.sha256")
+      - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
-          tag="${GITHUB_REF_NAME}"
-          version="${tag#v}"
-          notes_file="$(mktemp)"
-
-          if [ -f CHANGELOG.md ]; then
-            heading="## [${version}]"
-            awk -v heading="$heading" '
-              index($0, heading) == 1 { found = 1; next }
-              found && index($0, "## [") == 1 { exit }
-              found { print }
-            ' CHANGELOG.md > "$notes_file"
-          fi
-
-          if [ -s "$notes_file" ]; then
-            gh release create "$tag" --title "$tag" \
-              --notes-file "$notes_file"
-          else
-            gh release create "$tag" --title "$tag" \
-              --notes "Release $tag"
-          fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

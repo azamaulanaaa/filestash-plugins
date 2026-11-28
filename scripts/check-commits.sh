@@ -17,10 +17,7 @@ git config --global --add safe.directory "${GITHUB_WORKSPACE:-$PWD}"
 
 cd "$(git rev-parse --show-toplevel)"
 
-# Check from the latest tag. Check all commits when the repository has no tag.
-if [[ -n "$(git tag --list)" ]]; then
-  cog check --from-latest-tag
-else
-  cog check ..HEAD
-fi
+# Check every commit. Per-plugin tags such as oidc/v0.1.0 are not version
+# tags for the bump command, so a from-latest-tag range can stop the check.
+cog check ..HEAD
 echo "checked commit history"
