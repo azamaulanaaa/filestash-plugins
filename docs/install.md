@@ -41,8 +41,9 @@ package from `server/plugin/plg_authentication_oidc/oidc/`.
 5. Select `oidc` in the admin authentication settings.
 6. Fill the form with the provider values.
 
-Read the [OIDC plugin guide](../plugins/oidc/README.md) for the config keys and the
-[wiring guide](oidc-plugin-wiring.md) for the full form contract.
+Read the [OIDC plugin guide](../plugins/oidc/README.md) for the config
+keys and the [wiring guide](oidc-plugin-wiring.md) for the full form
+contract.
 
 ## S3
 
@@ -110,8 +111,8 @@ Filestash reads the package from `server/plugin/plg_share_proper/`.
 4. Restart the server.
 5. Deploy the Share modal plugin for the matching frontend.
 
-Read the [Share plugin guide](../plugins/share/README.md) for the route table and the
-access rules.
+Read the [Share plugin guide](../plugins/share/README.md) for the route
+table and the access rules.
 
 ## Share modal
 
