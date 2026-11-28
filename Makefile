@@ -1,7 +1,7 @@
 SHELL := bash
 .DEFAULT_GOAL := help
 
-.PHONY: help ci smolvm smolvm-pack smolvm-clean smolvm-exec smolvm-preflight smolvm-verify check-jactionlint check-bash check-go check-go-vet check-gofmt check-commits check-dclint check-dockerfmt check-editorconfig check-gitleaks check-hadolint check-markdown check-mise check-shfmt check-zizmor format format-gofmt format-shfmt format-dockerfmt format-dclint hooks release
+.PHONY: help ci smolvm smolvm-pack smolvm-clean smolvm-exec smolvm-preflight smolvm-verify check-jactionlint check-bash check-go check-go-vet check-gofmt check-commits check-dclint check-dockerfmt check-editorconfig check-gitleaks check-hadolint check-markdown check-mise check-plugins check-shfmt check-zizmor build-share-modal format format-gofmt format-shfmt format-dockerfmt format-dclint hooks
 
 help: ## Show this help.
 	@echo "Targets:"
@@ -67,11 +67,17 @@ check-markdown: ## Check every Markdown file with markdownlint-cli2.
 check-mise: ## Check the mise config file when mise is available.
 	scripts/check-mise.sh
 
+check-plugins: ## Build the compiled plugins against the Filestash baseline.
+	scripts/ci-plugins.sh
+
 check-shfmt: ## Check the bash file format with shfmt.
 	scripts/check-shfmt.sh
 
 check-zizmor: ## Check the GitHub Actions workflows with zizmor.
 	scripts/check-zizmor.sh
+
+build-share-modal: ## Build the Share modal runtime ZIP.
+	plugins/share-modal/build.sh
 
 format: ## Apply every formatter.
 	scripts/format.sh
@@ -91,6 +97,3 @@ format-dclint: ## Fix the Docker Compose files with dclint.
 hooks: ## Install the git hooks in .githook.
 	git config core.hooksPath .githook
 	chmod +x .githook/commit-msg .githook/pre-commit .githook/pre-push
-
-release: ## Bump the version and update the changelog in the sandbox when smolvm is available.
-	scripts/release.sh $(ARGS)

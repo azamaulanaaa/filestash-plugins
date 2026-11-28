@@ -1,3 +1,3 @@
-module github.com/azamaulanaaa/init/go
+module github.com/azamaulanaaa/filestash-plugins
 
 go 1.27
